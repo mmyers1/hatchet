@@ -10,6 +10,7 @@ from matplotlib.patches import Rectangle
 
 from hatchet.utils.ArgParsing import parse_plot_cn_1d2d_args
 from hatchet.utils.Supporting import log, logArgs, error
+from hatchet.utils.genome_layout import chromosome_layout, find_centromeres, load_centromeres
 
 plt.rcParams['savefig.dpi'] = 300
 plt.style.use('ggplot')
@@ -38,6 +39,8 @@ def main(args=None):
         title=title,
         show_centromeres=args['centromeres'],
         resample_balanced=resample_balanced,
+        ref_version=args['refversion'],
+        centromere_tolerance=args['centromere_tolerance'],
     )
 
 
@@ -50,6 +53,8 @@ def generate_1D2D_plots(
     by_sample=False,
     outdir=None,
     resample_balanced=False,
+    ref_version='hg19',
+    centromere_tolerance=1000000,
 ):
 
     if '#CHR' not in bbc:
@@ -68,29 +73,23 @@ def generate_1D2D_plots(
         bbc = bbc.copy()
         bbc['#CHR'] = 'chr' + bbc['#CHR'].astype('str')
 
-    ### code below assumes that chromosomes in BBC table are named with prefix 'chr' ###
-    chrlengths = {str(c): df.END.max() for c, df in bbc.groupby('#CHR')}
-    chr_ends = [0]
-    for i in range(22):
-        chr_ends.append(chr_ends[-1] + chrlengths.get(f'chr{i + 1}', 0))
+    layout = chromosome_layout(bbc)
 
     n_clones = max([i for i in range(MAX_CLONES) if f'cn_clone{i}' in bbc.columns])
     _, mapping = reindex([k for k, _ in bbc.groupby([f'cn_clone{i + 1}' for i in range(n_clones)])])
 
-    ss_bbc = bbc[bbc.SAMPLE == bbc.iloc[0].SAMPLE]
-    break_idx = np.where(
-        np.logical_and(
-            ss_bbc.END.to_numpy()[:-1] != ss_bbc.START.to_numpy()[1:],
-            ss_bbc['#CHR'].to_numpy()[:-1] == ss_bbc['#CHR'].to_numpy()[1:],
-        )
-    )[0]
-    chr2centro = {}
-    for i in break_idx:
-        rows = ss_bbc.iloc[i : i + 2]
-        chr2centro[rows.iloc[0]['#CHR']] = (
-            rows.iloc[0].END,
-            rows.iloc[1].START,
-        )
+    if show_centromeres:
+        # shade the largest gap between bins that overlaps each chromosome's reference centromere
+        chr2centro = find_centromeres(bbc, load_centromeres(ref_version), tolerance=centromere_tolerance)
+        unmatched = [c for c in layout[0] if c not in chr2centro]
+        if unmatched:
+            log(
+                msg=f'No gap within {centromere_tolerance} bp of the {ref_version} centromere (not shaded): '
+                f'{", ".join(unmatched)}\n',
+                level='WARN',
+            )
+    else:
+        chr2centro = {}
 
     if resample_balanced:
         # Reflect BAF about 0.5 w.p. 0.5 for clusters where all clones are balanced
@@ -141,7 +140,7 @@ def generate_1D2D_plots(
         plot_genome(
             bbc,
             mapping,
-            chr_ends,
+            layout,
             chr2centro,
             show_centromeres=show_centromeres,
             baf_ylim=baf_lim,
@@ -153,7 +152,7 @@ def generate_1D2D_plots(
         plot_genome(
             bbc,
             mapping,
-            chr_ends,
+            layout,
             chr2centro,
             show_centromeres=show_centromeres,
             baf_ylim=baf_lim,
@@ -245,7 +244,7 @@ def cn2evs(cns, props):
 def plot_genome(
     big_bbc,
     mapping,
-    chr_ends,
+    layout,
     chr2centro,
     chromosomes=None,
     dpi=400,
@@ -257,6 +256,14 @@ def plot_genome(
     save_samples=False,
     save_prefix=None,
 ):
+    """
+    layout is the (chromosomes, offsets, chr_ends) tuple returned by genome_layout.chromosome_layout.
+    chromosomes optionally restricts which chromosomes are drawn (default: all chromosomes in layout).
+    """
+    layout_chromosomes, chr_offsets, chr_ends = layout
+    if chromosomes is None:
+        chromosomes = layout_chromosomes
+
     if save_samples:
         if save_prefix is None:
             raise ValueError(
@@ -313,11 +320,6 @@ def plot_genome(
         bbc_ = big_bbc[big_bbc.SAMPLE == sample]
         bbc_ = bbc_.reset_index(drop=True)
 
-        if chromosomes is None:
-            # chromosomes = sorted(big_bbc['#CHR'].unique(), key = lambda x: int(x[3:]))
-            # WARNING: THIS WILL PUT CHROMOSOMES OUT OF ORDER IF USING 'chr' NOTATION
-            chromosomes = sorted(bbc_['#CHR'].unique())
-
         n_clones = max([i for i in range(MAX_CLONES) if f'cn_clone{i}' in bbc_.columns])
         props = np.array([bbc_.iloc[0, 2 * i + 12] for i in range(n_clones + 1)]).round(6)
         n_clones2, gamma = compute_gamma(bbc_)
@@ -341,7 +343,7 @@ def plot_genome(
 
         for chromosome in chromosomes:
             bbc = bbc_[bbc_[chrkey] == chromosome]
-            chr_start = chr_ends[int(chromosome[3:]) - 1]
+            chr_start = chr_offsets[chromosome]
 
             flag = bbc['#CHR'] == chromosome
             bbc = bbc[flag]
@@ -441,8 +443,8 @@ def plot_genome(
             linestyle=':',
             linewidth=1,
         )
-        xtick_labels = [f'chr{i}' for i in range(1, 23)]
-        xtick_locs = [(chr_ends[i] + chr_ends[i + 1]) / 2 for i in range(22)]
+        xtick_labels = layout_chromosomes
+        xtick_locs = (chr_ends[:-1] + chr_ends[1:]) / 2
         axes[idx * 2 + 0].set_xticks(xtick_locs)
         axes[idx * 2 + 0].set_xticklabels(xtick_labels)
         axes[idx * 2 + 0].tick_params(axis='x', rotation=70)

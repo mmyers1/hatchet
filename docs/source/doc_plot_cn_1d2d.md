@@ -37,5 +37,7 @@ plot-bins requires a single tab-separated file as input. This file (e.g., `best.
 | `-O`, `--outdir` | Output directory | Directory in which output plots will be stored | "" (current directory) |
 | `--baflim` | Axis limits for mirrored BAF | Specify limits as comma-separated values, e.g., '0,0.51' | None (determined by extremes of data) |
 | `--fcnlim` | Axis limits for fractional copy numbers | Specify limits as comma-separated values, e.g., '0,3' | None (determined by extremes of data) |
-| `--centromeres` | Mark centromere locations with grey rectangles | Enable by including this flag with no argument. | False |
+| `--centromeres` | Mark centromere locations with grey rectangles. On each chromosome, the shaded region is the largest gap between bins (or before the first bin) that overlaps the reference centromere widened by `--centromere_tolerance`; chromosomes without such a gap are listed in a warning and left unshaded. | Enable by including this flag with no argument. | False |
+| `-V`, `--refversion` | Reference genome whose centromeres (bundled with HATCHet) are matched by `--centromeres` | `hg19` or `hg38` | hg19 |
+| `--centromere_tolerance` | Distance (bp) by which each reference centromere is widened on both sides before looking for an overlapping gap | Non-negative integer | 1000000 |
 | `--bysample` | Split plots into distinct sample-specific files (instead of grouping all 1D plots together and all 2D plots together) | Enable by including this flag with no argument. | False |

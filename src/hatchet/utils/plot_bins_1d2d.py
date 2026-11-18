@@ -8,6 +8,7 @@ import matplotlib.colors as mcolors
 
 from hatchet.utils.ArgParsing import parse_plot_bins_1d2d_args
 from hatchet.utils import Supporting as sp
+from hatchet.utils.genome_layout import chromosome_layout, find_centromeres, load_centromeres
 
 plt.rcParams['savefig.dpi'] = 300
 plt.style.use('ggplot')
@@ -22,8 +23,7 @@ def main(args=None):
     bbc = pd.read_table(args['bbc'])
 
     segf = args['seg']
-    if segf is not None:
-        seg = pd.read_table(segf)
+    seg = pd.read_table(segf) if segf is not None else None
 
     show_centers = args['centers']
     outdir = args['outdir']
@@ -69,6 +69,8 @@ def main(args=None):
         outdir=outdir,
         alpha=alpha,
         show_centromeres=show_centromeres,
+        ref_version=args['refversion'],
+        centromere_tolerance=args['centromere_tolerance'],
     )
     sp.log(' Done plotting\n', level='STEP')
 
@@ -147,6 +149,8 @@ def plot_1d(
     outdir=None,
     alpha=1,
     show_centromeres=False,
+    ref_version='hg19',
+    centromere_tolerance=1000000,
 ):
     # Prepend 'chr' to #CHR column if not already present
     using_chr = [str(a).startswith('chr') for a in bbc['#CHR'].unique()]
@@ -159,37 +163,26 @@ def plot_1d(
     if not use_chr:
         bbc['#CHR'] = 'chr' + bbc['#CHR'].astype('str')
 
-    ### code below assumes that chromosomes in BBC table are named with prefix 'chr' ###
-    chrlengths = {str(c): df.END.max() for c, df in bbc.groupby('#CHR')}
-    chr_ends = [0]
-    for i in range(22):
-        chr_ends.append(chr_ends[-1] + chrlengths.get(f'chr{i + 1}', 0))
-
-    # NOTE: this implementation assumes that the only gaps between bins are centromeres
-    # If this is not the case in the future this needs to be updated
-    chr2centro = {}
-    ss_bbc = bbc[bbc.SAMPLE == bbc.iloc[0].SAMPLE]
-    break_idx = np.where(
-        np.logical_and(
-            ss_bbc.END.to_numpy()[:-1] != ss_bbc.START.to_numpy()[1:],
-            ss_bbc['#CHR'].to_numpy()[:-1] == ss_bbc['#CHR'].to_numpy()[1:],
-        )
-    )[0]
-    chr2centro = {}
-    for i in break_idx:
-        rows = ss_bbc.iloc[i : i + 2]
-        chr2centro[rows.iloc[0]['#CHR']] = (
-            rows.iloc[0].END,
-            rows.iloc[1].START,
-        )
+    layout = chromosome_layout(bbc)
+    if show_centromeres:
+        # shade the largest gap between bins that overlaps each chromosome's reference centromere
+        chr2centro = find_centromeres(bbc, load_centromeres(ref_version), tolerance=centromere_tolerance)
+        unmatched = [c for c in layout[0] if c not in chr2centro]
+        if unmatched:
+            sp.log(
+                msg=f'No gap within {centromere_tolerance} bp of the {ref_version} centromere (not shaded): '
+                f'{", ".join(unmatched)}\n',
+                level='WARN',
+            )
+    else:
+        chr2centro = {}
 
     for s, df in bbc.groupby('SAMPLE'):
         plt.figure(figsize=(8, 5.6))
-        plt.title(s)
         plt.subplot(211)
         plot_track(
             df,
-            chr_ends,
+            layout,
             chr2centro,
             yval='RD',
             ylabel='Read-depth ratio',
@@ -205,7 +198,7 @@ def plot_1d(
         plt.subplot(212)
         plot_track(
             df,
-            chr_ends,
+            layout,
             chr2centro,
             yval='BAF',
             ylabel='mhBAF',
@@ -227,7 +220,7 @@ def plot_1d(
 
 def plot_track(
     bb,
-    chr_ends,
+    layout,
     chr2centro,
     yval='RD',
     ylabel=None,
@@ -239,17 +232,17 @@ def plot_track(
     show_centromeres=False,
 ):
     """
-    NOTE: this function assumes that
-    1) bb contains data for a single sample
-    2) chromosomes are specified using "chr" notation
+    NOTE: this function assumes that bb contains data for a single sample.
+    layout is the (chromosomes, offsets, chr_ends) tuple returned by chromosome_layout.
     """
-    xs = [int(r['START']) + chr_ends[int(r['#CHR'][3:]) - 1] + 0.5 * (r['END'] - r['START']) for _, r in bb.iterrows()]
+    chromosomes, chr_offsets, chr_ends = layout
+    xs = (bb['#CHR'].map(chr_offsets) + (bb['START'] + bb['END']) / 2).to_numpy()
     ys = bb[yval]
 
     markersize = int(max(1, 4 - np.floor(len(bb) / 500)))
 
-    xtick_labels = [f'chr{i}' for i in range(1, 23)]
-    xtick_locs = [(chr_ends[i] + chr_ends[i + 1]) / 2 for i in range(22)]
+    xtick_labels = chromosomes
+    xtick_locs = (chr_ends[:-1] + chr_ends[1:]) / 2
 
     if color_field is not None:
         # TODO: throw specific value error if "color_field" is not a column in "bb"
@@ -280,11 +273,10 @@ def plot_track(
         )
 
     if show_centromeres:
-        chromosomes = sorted(bb['#CHR'].unique(), key=lambda x: int(x[3:]))
         ax = plt.gca()
         ax.grid(False)
-        for i, ch in enumerate(chromosomes):
-            chr_start = chr_ends[i]
+        for ch in bb['#CHR'].unique():
+            chr_start = chr_offsets[ch]
             if ch in chr2centro:
                 cent_start, cent_end = chr2centro[ch]
                 ax.add_patch(
