@@ -51,6 +51,9 @@ dev = [
     "recommonmark",
     "sphinx-markdown-tables",
 ]
+remixt = [
+    "tables",
+]
 
 [project.scripts]
 hatchet = "hatchet.__main__:main"

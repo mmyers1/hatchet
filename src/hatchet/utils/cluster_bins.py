@@ -9,6 +9,7 @@ from scipy.spatial.distance import pdist, squareform
 from hmmlearn import hmm
 
 from hatchet.utils.ArgParsing import parse_cluster_bins_args
+from hatchet.utils.remixt_input import read_remixt_dir
 import hatchet.utils.Supporting as sp
 
 
@@ -17,10 +18,16 @@ def main(args=None):
     args = parse_cluster_bins_args(args)
     sp.logArgs(args, 80)
 
-    sp.log(msg='# Reading the combined BB file\n', level='STEP')
-    tracks, bb, sample_labels, chr_labels = read_bb(
-        args['bbfile'], subset=args['subset'], allow_gaps=args['allow_gaps']
-    )
+    if args['remixt'] is not None:
+        sp.log(msg='# Reading the RemixT segment tables\n', level='STEP')
+        bb = read_remixt_dir(args['remixt'], subset=args['subset'], keep_masked=args['remixt_keep_masked'])
+        # RemixT segments have many small gaps, so sequences are split only at gaps >= remixt_min_gap
+        allow_gaps = True
+        tracks, bb, sample_labels, chr_labels = bb_to_tracks(bb, allow_gaps=True, min_gap=args['remixt_min_gap'])
+    else:
+        sp.log(msg='# Reading the combined BB file\n', level='STEP')
+        allow_gaps = args['allow_gaps']
+        tracks, bb, sample_labels, chr_labels = read_bb(args['bbfile'], subset=args['subset'], allow_gaps=allow_gaps)
 
     if args['exactK'] > 0:
         minK = args['exactK']
@@ -64,7 +71,7 @@ def main(args=None):
     sp.log(msg='# Checking consistency of results\n', level='STEP')
     pivot_check = bb.pivot(index=['#CHR', 'START', 'END'], columns='SAMPLE', values='CLUSTER')
 
-    if not args['allow_gaps']:
+    if not allow_gaps:
         # Verify that the array lengths and order match the bins in the BB file
         chr_idx = 0
         bin_indices = pivot_check.index.to_numpy()
@@ -121,14 +128,26 @@ def main(args=None):
 
 def read_bb(bbfile, subset=None, allow_gaps=False):
     """
+    Reads a BB file and constructs its HMM tracks (see bb_to_tracks).
+    """
+    bb = pd.read_table(bbfile)
+    return bb_to_tracks(bb, subset=subset, allow_gaps=allow_gaps)
+
+
+def bb_to_tracks(bb, subset=None, allow_gaps=False, min_gap=1):
+    """
     Constructs arrays to represent the bin in each chromosome or arm.
     If bbfile was binned around chromosome arm, then uses chromosome arms.
     Otherwise, uses chromosomes.
 
+    With allow_gaps, each chromosome is split into sections at gaps of at least
+    min_gap bp between consecutive bins (default 1: any gap), and each section
+    is a separate track.
+
     Returns:
         botht: list of np.ndarrays of size (n_bins, n_tracks)
             where n_tracks = n_samples * 2
-        bb: table read from input bbfile
+        bb: input BB table, sorted by chromosome, start and sample
         sample_labels: order in which samples are represented in each array in botht
         chr_lables: order in which chromosomes or arms are represented in botht
 
@@ -136,7 +155,6 @@ def read_bb(bbfile, subset=None, allow_gaps=False):
     1 track per sample for a single chromosome arm.
     """
 
-    bb = pd.read_table(bbfile)
     if subset is not None:
         bb = bb[bb.SAMPLE.isin(subset)]
 
@@ -153,7 +171,7 @@ def read_bb(bbfile, subset=None, allow_gaps=False):
             pt = df0.pivot(index=['START', 'END'], columns='SAMPLE', values=['RD', 'BAF']).reset_index()
             sample_labels = list(pt['RD'].columns)
             populated_labels = True
-            gaps = np.where(pt.START.to_numpy()[1:] - pt.END.to_numpy()[:-1] > 0)[0] + 1
+            gaps = np.where(pt.START.to_numpy()[1:] - pt.END.to_numpy()[:-1] >= min_gap)[0] + 1
 
             chunks = []
             prev_end = 0

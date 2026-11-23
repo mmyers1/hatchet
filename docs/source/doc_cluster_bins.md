@@ -23,6 +23,46 @@ The input/output files for `cluster-bins` are exactly the same as those for `clu
 
 The fields `#SNPS`, `COV`, `ALPHA`, and `BETA` are currently deprecated and their values are ignored.
 
+### RemixT input
+
+Instead of a BB file, `cluster-bins` can read RemixT segment tables with `--remixt DIR`. Omit the BB file argument when
+using it. `DIR` holds one RemixT `.h5` file per tumor sample, and the file stem is the sample name. From each file
+only the `cn` table is read. All files must share one segmentation, as they do in a multi-sample RemixT run. Reading
+`.h5` files requires PyTables (`conda install -c conda-forge pytables`, or `pip install "hatchet[remixt]"`).
+
+```
+hatchet cluster-bins --remixt remixt_results/ -o bbc/bulk.seg -O bbc/bulk.bbc
+```
+
+Each RemixT segment becomes one bin, with these fields:
+
+| Field | Computed from the RemixT `cn` table |
+|-------|-------------|
+| `ALPHA` | `allele_b_readcount` |
+| `BETA` | `allele_a_readcount` |
+| `BAF` | `ALPHA / (ALPHA + BETA)`, i.e. `allele_b_readcount / (allele_a_readcount + allele_b_readcount)` |
+| `RD` | `total_depth / D`, where `D = Σ total_depth·length / Σ length` over the sample's kept autosomal segments, so the length-weighted mean of `RD` over kept autosomes is 1. RemixT defines `total_depth = readcount / length`, with `length` the GC- and mappability-corrected effective length, and models `total_depth` as `Σ_m h_m·C_m` over clones; dividing by `D` therefore gives fractional copy number over mean copy number, as in HATCHet's RDR. Like `combine-counts`, the normalization excludes X and Y (it falls back to all kept segments if no autosome is kept) |
+| `#SNPS` | `num_hap_blocks` (RemixT does not report SNP counts) |
+| `COV` | `(allele_a_readcount + allele_b_readcount) / num_hap_blocks` |
+
+If a segment's mean BAF across samples is above 0.5, `ALPHA` and `BETA` are swapped and `BAF` becomes `1 - BAF` in
+every sample. This is the same convention `combine-counts` uses.
+
+A segment is dropped from every sample if, in any sample, it has no allelic reads or a non-finite or non-positive
+`total_depth` (RemixT writes `inf` or `NaN` where the effective length is 0).
+It is also dropped if RemixT excluded it from its likelihood (`total_likelihood_mask` or `allele_likelihood_mask` is 0),
+unless `--remixt_keep_masked` is set.
+
+RemixT segments have many small gaps at assembly gaps. A new HMM sequence starts only where consecutive kept segments
+are at least `--remixt_min_gap` bp apart (default 1 Mb), which splits chromosomes at centromeres and large
+heterochromatin blocks. `--allow_gaps` is ignored with `--remixt`.
+
+| Name | Description | Default |
+|------|-------------|---------|
+| `--remixt` | Directory of RemixT `.h5` files to use instead of a BB file | none |
+| `--remixt_keep_masked` | Keep segments that RemixT masked from its likelihood | `False` |
+| `--remixt_min_gap` | Smallest gap (bp) between segments that starts a new HMM sequence | `1000000` |
+
 ## Output
 
 `cluster-bins` produces two tab-separated files:

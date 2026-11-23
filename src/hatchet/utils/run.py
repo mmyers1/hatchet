@@ -25,6 +25,15 @@ from hatchet.utils.phase_snps import main as phase_snps
 from hatchet.utils.Supporting import log, error
 
 
+def _plot_refversion_args():
+    """['-V', <version>] for the 1D plots' centromere matching, if the run config names hg19 or hg38."""
+    try:
+        ver = config.genotype_snps.reference_version
+    except KeyError:
+        return []
+    return ['-V', ver] if ver in ('hg19', 'hg38') else []
+
+
 def main(args=None):
 
     parser = argparse.ArgumentParser(prog='hatchet run', description='Run HATCHet pipeline')
@@ -366,7 +375,7 @@ def main(args=None):
             f'{output}/plots/1d2d',
             '--centers',
             '--centromeres',
-        ]
+        ] + _plot_refversion_args()
         if config.plot_bins_1d2d.baflim is not None:
             plot_bins_1d2d_args += ['--baflim', str(config.plot_bins_1d2d.baflim)]
         if config.plot_bins_1d2d.fcnlim is not None:
@@ -401,7 +410,7 @@ def main(args=None):
             f'{output}/summary/1d2d',
             '--bysample',
             '--centromeres',
-        ]
+        ] + _plot_refversion_args()
         if config.plot_cn_1d2d.baflim is not None:
             plot_cn_1d2d_args += ['--baflim', str(config.plot_cn_1d2d.baflim)]
         if config.plot_cn_1d2d.fcnlim is not None:
@@ -422,7 +431,7 @@ def main(args=None):
                     subdir,
                     '--bysample',
                     '--centromeres',
-                ]
+                ] + _plot_refversion_args()
                 if config.plot_cn_1d2d.baflim is not None:
                     sol_args += ['--baflim', str(config.plot_cn_1d2d.baflim)]
                 if config.plot_cn_1d2d.fcnlim is not None:

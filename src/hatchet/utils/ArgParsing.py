@@ -80,8 +80,30 @@ def parse_plot_bins_1d2d_args(args=None):
         '--centromeres',
         required=False,
         action='store_true',
-        help='Mark centromere locations with grey rectangles',
+        help=(
+            'Mark centromeres with grey rectangles: on each chromosome, the largest gap between bins that overlaps\n'
+            'the reference centromere (see -V/--refversion and --centromere_tolerance)'
+        ),
         default=config.plot_bins_1d2d.centromeres,
+    )
+    parser.add_argument(
+        '-V',
+        '--refversion',
+        required=False,
+        type=str,
+        choices=['hg19', 'hg38'],
+        help='Reference genome version whose centromeres are matched by --centromeres (default: hg19)',
+        default=config.plot_bins_1d2d.refversion,
+    )
+    parser.add_argument(
+        '--centromere_tolerance',
+        required=False,
+        type=int,
+        help=(
+            'Distance (bp) by which each reference centromere is widened on both sides when looking for an\n'
+            'overlapping gap between bins (default: 1000000)'
+        ),
+        default=config.plot_bins_1d2d.centromere_tolerance,
     )
     parser.add_argument(
         '-a',
@@ -98,6 +120,7 @@ def parse_plot_bins_1d2d_args(args=None):
         (args.seg is None) or (isfile(args.seg)),
         f'Input SEG file [{args.seg}] not found.',
     )
+    ensure(args.centromere_tolerance >= 0, '--centromere_tolerance must be a non-negative integer.')
 
     if args.baflim is not None:
         tkns = args.baflim.split(',')
@@ -137,6 +160,8 @@ def parse_plot_bins_1d2d_args(args=None):
         'maxrdr': maxrdr,
         'centers': args.centers,
         'centromeres': args.centromeres,
+        'refversion': args.refversion,
+        'centromere_tolerance': args.centromere_tolerance,
         'alpha': args.alpha,
     }
 
@@ -183,8 +208,30 @@ def parse_plot_cn_1d2d_args(args=None):
         '--centromeres',
         required=False,
         action='store_true',
-        help='Mark centromere locations with grey rectangles',
+        help=(
+            'Mark centromeres with grey rectangles: on each chromosome, the largest gap between bins that overlaps\n'
+            'the reference centromere (see -V/--refversion and --centromere_tolerance)'
+        ),
         default=config.plot_cn_1d2d.centromeres,
+    )
+    parser.add_argument(
+        '-V',
+        '--refversion',
+        required=False,
+        type=str,
+        choices=['hg19', 'hg38'],
+        help='Reference genome version whose centromeres are matched by --centromeres (default: hg19)',
+        default=config.plot_cn_1d2d.refversion,
+    )
+    parser.add_argument(
+        '--centromere_tolerance',
+        required=False,
+        type=int,
+        help=(
+            'Distance (bp) by which each reference centromere is widened on both sides when looking for an\n'
+            'overlapping gap between bins (default: 1000000)'
+        ),
+        default=config.plot_cn_1d2d.centromere_tolerance,
     )
     parser.add_argument(
         '--bysample',
@@ -197,6 +244,7 @@ def parse_plot_cn_1d2d_args(args=None):
     args = parser.parse_args(args)
 
     ensure(isfile(args.INPUT), f'Input file [{args.INPUT}] not found.')
+    ensure(args.centromere_tolerance >= 0, '--centromere_tolerance must be a non-negative integer.')
 
     if args.baflim is not None:
         tkns = args.baflim.split(',')
@@ -233,6 +281,8 @@ def parse_plot_cn_1d2d_args(args=None):
         'maxfcn': maxfcn,
         'bysample': args.bysample,
         'centromeres': args.centromeres,
+        'refversion': args.refversion,
+        'centromere_tolerance': args.centromere_tolerance,
     }
 
 
@@ -253,9 +303,43 @@ def parse_cluster_bins_args(args=None):
     )
     parser.add_argument(
         'BBFILE',
+        nargs='?',
+        default=None,
         help=(
             'A BB file containing a line for each bin in each sample and the corresponding values of read-depth '
-            'ratio and B-allele frequency (BAF)'
+            'ratio and B-allele frequency (BAF). Omit when using --remixt.'
+        ),
+    )
+    parser.add_argument(
+        '--remixt',
+        required=False,
+        default=config.cluster_bins.remixt,
+        type=str,
+        help=(
+            'Directory of RemixT .h5 files (one per tumor sample, named <sample>.h5) to use instead of a BB file.\n'
+            'Each segment of the "cn" table becomes a bin, with BAF = allele_b_readcount / (allele_a_readcount + '
+            "allele_b_readcount)\nand RD = (readcount / length) normalized by the sample's genome-wide depth. "
+            'Requires PyTables. (default: none)'
+        ),
+    )
+    parser.add_argument(
+        '--remixt_keep_masked',
+        action='store_true',
+        required=False,
+        default=config.cluster_bins.remixt_keep_masked,
+        help=(
+            'With --remixt, keep segments that RemixT excluded from its likelihood (total_likelihood_mask or '
+            'allele_likelihood_mask = 0).\nBy default these are dropped. (default: False)'
+        ),
+    )
+    parser.add_argument(
+        '--remixt_min_gap',
+        type=int,
+        required=False,
+        default=config.cluster_bins.remixt_min_gap,
+        help=(
+            'With --remixt, the smallest gap (bp) between consecutive segments that starts a new HMM sequence\n'
+            f'(default: {config.cluster_bins.remixt_min_gap})'
         ),
     )
     parser.add_argument(
@@ -374,7 +458,26 @@ def parse_cluster_bins_args(args=None):
     parser.add_argument('-V', '--version', action='version', version=f'%(prog)s {__version__}')
     args = parser.parse_args(args)
 
-    ensure(isfile(args.BBFILE), 'The specified BB file does not exist!')
+    ensure(
+        (args.BBFILE is None) != (args.remixt is None),
+        'Provide exactly one input: a BB file or a RemixT directory (--remixt).',
+    )
+    if args.remixt is not None:
+        from hatchet.utils.remixt_input import list_remixt_files
+
+        ensure(isdir(args.remixt), f'The specified RemixT directory does not exist: {args.remixt}')
+        try:
+            remixt_samples = list(list_remixt_files(args.remixt))
+        except ValueError as e:
+            error(str(e), raise_exception=True)
+        ensure(args.remixt_min_gap >= 1, '--remixt_min_gap must be at least 1.')
+        if args.allow_gaps:
+            log(
+                msg='WARNING: --allow_gaps is ignored with --remixt; sequences split at gaps >= --remixt_min_gap.\n',
+                level='WARN',
+            )
+    else:
+        ensure(isfile(args.BBFILE), 'The specified BB file does not exist!')
     ensure(
         (args.diploidbaf is None) or (0.0 <= args.diploidbaf <= 0.5),
         'The specified maximum for diploid-BAF shift must be a value in [0.0, 0.5]',
@@ -430,19 +533,28 @@ def parse_cluster_bins_args(args=None):
     )
 
     if args.subset is not None:
-        import pandas as pd
+        # A string from hatchet.ini, or a list from the command line (nargs='+')
+        if isinstance(args.subset, str):
+            args.subset = args.subset.split()
+        if args.remixt is not None:
+            samples = remixt_samples
+            source = 'RemixT directory'
+        else:
+            import pandas as pd
 
-        args.subset = args.subset.split()
-        bb = pd.read_table(args.BBFILE)
-        samples = bb.SAMPLE.unique()
+            samples = pd.read_table(args.BBFILE).SAMPLE.unique()
+            source = 'BB file'
         ensure(
             all([a in samples for a in args.subset]),
-            'Samples indicated in "subset" must be present in input BB file. BB file:'
+            f'Samples indicated in "subset" must be present in input {source}. {source}: '
             + f'{samples}, argument: {args.subset}',
         )
 
     return {
         'bbfile': args.BBFILE,
+        'remixt': args.remixt,
+        'remixt_keep_masked': args.remixt_keep_masked,
+        'remixt_min_gap': args.remixt_min_gap,
         'diploidbaf': args.diploidbaf,
         'decoding': args.decoding,
         'selection': args.selection,
