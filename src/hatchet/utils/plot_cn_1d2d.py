@@ -204,33 +204,40 @@ def cn2total(s):
 
 
 def compute_gamma(bbc):
+    """
+    Scale factor gamma such that fractional copy number ~= gamma * RD for one sample's bins.
+
+    fcn_b = sum_i u_i * (A_ib + B_ib) over the normal and all tumor clones. gamma is mean(fcn_b / RD_b) over bins with
+    RD > 0 in which every clone present in the sample (u_i > 0, after rounding to 6 decimals) has the same balanced
+    state s. Candidate states s in {1|1, 2|2, 3|3, 4|4} are tried in decreasing prevalence in the sample's largest
+    clone. Clones absent from the sample are ignored because they do not contribute to fcn_b. If no candidate has
+    any such bin, all bins with RD > 0 are used.
+    """
     bbc = bbc.reset_index(drop=True)
     n_clones = int((len(bbc.columns) - 13) / 2)
-    bbc['fractional_cn'] = sum(
-        [bbc.iloc[:, 11 + 2 * i].map(cn2total) * bbc.iloc[:, 12 + 2 * i] for i in range(n_clones + 1)]
-    )
-    largest_clone = np.argmax([bbc['u_clone{}'.format(i + 1)][0] for i in range(n_clones)])
+    fcn = sum([bbc.iloc[:, 11 + 2 * i].map(cn2total) * bbc.iloc[:, 12 + 2 * i] for i in range(n_clones + 1)])
+    u = np.array([bbc['u_clone{}'.format(i + 1)][0] for i in range(n_clones)]).round(6)
+    present = [j for j in range(n_clones) if u[j] > 0]
+    largest_clone = np.argmax(u)
     dominant_cns = Counter(bbc['cn_clone{}'.format(largest_clone + 1)])
-    balanced_options = set(['1|1', '2|2', '3|3', '4|4'])
-    largest_balanced = max(balanced_options, key=lambda x: dominant_cns[x])
-    balanced_idx = [
-        i
-        for i in range(len(bbc))
-        if all([bbc['cn_clone{}'.format(j + 1)][i] == largest_balanced for j in range(n_clones)])
-        and bbc.loc[i, 'RD'] > 0
-    ]
-    if len(balanced_idx) == 0:
-        balanced_options.remove(largest_balanced)
-        largest_balanced = max(balanced_options, key=lambda x: dominant_cns[x])
-        balanced_idx = [
-            i
-            for i in range(len(bbc))
-            if all([bbc['cn_clone{}'.format(j + 1)][i] == largest_balanced for j in range(n_clones)])
-            and bbc.loc[i, 'RD'] > 0
-        ]
+    balanced_options = sorted(['1|1', '2|2', '3|3', '4|4'], key=lambda x: dominant_cns[x], reverse=True)
 
-    # print("Computing gamma using {} balanced bins across all {} clones".format(len(balanced_idx), n_clones))
-    return n_clones, np.mean(bbc.iloc[balanced_idx].fractional_cn / bbc.iloc[balanced_idx].RD)
+    rd_positive = bbc['RD'] > 0
+    for state in balanced_options:
+        mask = rd_positive.copy()
+        for j in present:
+            mask &= bbc['cn_clone{}'.format(j + 1)] == state
+        if mask.any():
+            break
+    else:
+        mask = rd_positive
+        log(
+            msg=f'Sample {bbc["SAMPLE"][0]}: no bin has one balanced state shared by all clones present in the sample; '
+            f'estimating the RD-to-copy-number scale from all {int(mask.sum())} bins with RD > 0\n',
+            level='WARN',
+        )
+
+    return n_clones, np.mean(fcn[mask] / bbc['RD'][mask])
 
 
 def cn2evs(cns, props):
