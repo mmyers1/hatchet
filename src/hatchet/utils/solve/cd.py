@@ -86,6 +86,7 @@ class CoordinateDescent:
         max_homdel_size=0.005,
         ampdel_exempt=None,
         cluster_cnstates=None,
+        cluster_cn_max=None,
     ):
         # ilp attribute used here as a convenient storage container for properties
         self.ilp = ILPSubset(
@@ -105,6 +106,7 @@ class CoordinateDescent:
             max_homdel_size=max_homdel_size,
             ampdel_exempt=ampdel_exempt,
             cluster_cnstates=cluster_cnstates,
+            cluster_cn_max=cluster_cn_max,
         )
         # Building the model here is not strictly necessary, as, during execution,
         #   self.carch and c.uarch will copy self.ilp and create+run those models.
@@ -177,6 +179,7 @@ class CoordinateDescentSplit(CoordinateDescent):
         max_homdel_size=0.005,
         ampdel_exempt=None,
         cluster_cnstates=None,
+        cluster_cn_max=None,
     ):
         # ilp attribute used here as a convenient storage container for properties
         self.ilp = ILPSubsetSplit(
@@ -199,6 +202,7 @@ class CoordinateDescentSplit(CoordinateDescent):
             max_homdel_size=max_homdel_size,
             ampdel_exempt=ampdel_exempt,
             cluster_cnstates=cluster_cnstates,
+            cluster_cn_max=cluster_cn_max,
         )
         # Building the model here is not strictly necessary, as, during execution,
         #   self.carch and c.uarch will copy self.ilp and create+run those models.

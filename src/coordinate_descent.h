@@ -14,7 +14,7 @@ public:
                       const int m,
                       const int k,
                       const int n,
-                      const int cmax,
+                      const IntArray& cmax,
                       const IntArray& cnstates,
                       const double mu,
                       const double maxHomdelSize,
@@ -72,7 +72,7 @@ private:
     /// Number of clones
     const int _n;
     ///
-    const int _cmax;
+    const IntArray& _cmax;
     ///
     /// Maximum number of distinct tumor copy-number states of each segment (-1 for no limit)
     const IntArray& _cnstates;

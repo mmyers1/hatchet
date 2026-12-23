@@ -19,7 +19,7 @@ namespace
 IlpSubset::IlpSubset(const int n,
                      const int m,
                      const int k,
-                     const int cmax,
+                     const IntArray& cmax,
                      const IntArray& cnstates,
                      const double mu,
                      const double maxHomdelSize,
@@ -56,7 +56,7 @@ IlpSubset::IlpSubset(const int n,
     , _barCB()
     , _barU()
     , _mode(MODE_t::FULL)
-    , _M(floor(log2(cmax)) + 1)
+    , _M(maxBits())
     , _env()
     , _model(_env)
     , _yA()
@@ -96,7 +96,7 @@ void IlpSubset::fixC(const IntMatrix& barCA, const IntMatrix& barCB)
         {
             upper = _cn.at(s).first + _cn.at(s).second;
         } else {
-            upper = _cmax;
+            upper = _cmax[s];
         }
 
         int adA = 0;
@@ -184,7 +184,7 @@ void IlpSubset::hotStart(const IntMatrix& hCA, const IntMatrix& hCB, const Doubl
             _cB[s][i].set(GRB_DoubleAttr_Start, hCB[s][i]);
             if(!_bitcA.empty())
             {
-                for(int b = 0; b < _M; ++b)
+                for(int b = 0; b < bits(s); ++b)
                 {
                     _bitcA[b][s][i].set(GRB_DoubleAttr_Start, (hCA[s][i] >> b) & 1);
                     _bitcB[b][s][i].set(GRB_DoubleAttr_Start, (hCB[s][i] >> b) & 1);
@@ -364,7 +364,7 @@ void IlpSubset::printValues()
         {
             for(int s = 0; s < _m; ++s)
             {
-                for(int i = 0; i < _n; ++i)
+                for(int i = 0; i < _n && b < bits(s); ++i)
                 {
                     std::cerr << _bitcA[b][s][i].get(GRB_StringAttr_VarName) << " = " << _bitcA[b][s][i].get(GRB_DoubleAttr_X) << std::endl;
                     std::cerr << _bitcB[b][s][i].get(GRB_StringAttr_VarName) << " = " << _bitcB[b][s][i].get(GRB_DoubleAttr_X) << std::endl;
@@ -390,7 +390,7 @@ void IlpSubset::printValues()
         {
             for(int s = 0; s < _m; ++s)
             {
-                for(int i = 0; i < _n; ++i)
+                for(int i = 0; i < _n && b < bits(s); ++i)
                 {
                     for(int p = 0; p < _k; ++p)
                     {
@@ -405,7 +405,7 @@ void IlpSubset::printValues()
 
 
 std::pair<IntMatrix, IntMatrix> IlpSubset::firstHotStart(const DoubleMatrix &FA, const DoubleMatrix &FB, const int m, const int k, const int n,
-                                                         const int cmax, const IntArray& cnstates, const int base, const bool ampdel, const IntSet& ampdelExempt,
+                                                         const IntArray& cmaxBySegment, const IntArray& cnstates, const int base, const bool ampdel, const IntSet& ampdelExempt,
                                                          const CNMap& cn)
 {
     // Tumor clone i starts from sample i % min(n, k). Under a state limit, clone i starts from the ((i - 1) % limit)-th
@@ -432,6 +432,7 @@ std::pair<IntMatrix, IntMatrix> IlpSubset::firstHotStart(const DoubleMatrix &FA,
     {
         hCA[s] = IntArray(n);
         hCB[s] = IntArray(n);
+        const int cmax = cmaxBySegment[s];
         int adA = 0;
         int adB = 0;
         for(int i = 0; i < n; ++i)
@@ -510,13 +511,7 @@ void IlpSubset::buildVariables()
     _fB = VarMatrix(_m);
     for(int s = 0; s < _m; ++s)
     {
-        int upper = 0;
-        if(_cn.count(s) > 0)
-        {
-            upper = std::max(_cn.at(s).first + _cn.at(s).second, _cmax);
-        } else {
-            upper = _cmax;
-        }
+        const int upper = upperCN(s);
 
         _fA[s] = VarArray(_k);
         _fB[s] = VarArray(_k);
@@ -578,7 +573,7 @@ void IlpSubset::buildVariables()
             {
                 _bitcA[b][s] = VarArray(_n);
                 _bitcB[b][s] = VarArray(_n);
-                for(int i = 0; i < _n; ++i)
+                for(int i = 0; i < _n && b < bits(s); ++i)
                 {
                     snprintf(buf, 1024, "bitcA_%d_%d_%d", b+1, s+1, i+1);
                     _bitcA[b][s][i] = _model.addVar(0, 1, 0, GRB_BINARY, buf);
@@ -616,7 +611,7 @@ void IlpSubset::buildVariables()
             {
                 _vA[b][s] = VarMatrix(_n);
                 _vB[b][s] = VarMatrix(_n);
-                for(int i = 0; i < _n; ++i)
+                for(int i = 0; i < _n && b < bits(s); ++i)
                 {
                     _vA[b][s][i] = VarArray(_k);
                     _vB[b][s][i] = VarArray(_k);
@@ -722,7 +717,7 @@ void IlpSubset::buildConstraints()
                 sum = 0;
                 for(int i = 0; i < _n; ++i)
                 {
-                    for(int b = 0; b < _M; ++b)
+                    for(int b = 0; b < bits(s); ++b)
                     {
                         sum += _vA[b][s][i][p] * pow(2, b);
                         _model.addConstr(_vA[b][s][i][p] <= _bitcA[b][s][i]);
@@ -743,7 +738,7 @@ void IlpSubset::buildConstraints()
                 sumB = 0;
                 for(int i = 0; i < _n; ++i)
                 {
-                    for(int b = 0; b < _M; ++b)
+                    for(int b = 0; b < bits(s); ++b)
                     {
                         sumB += _vB[b][s][i][p] * pow(2, b);
                         _model.addConstr(_vB[b][s][i][p] <= _bitcB[b][s][i]);
@@ -764,7 +759,7 @@ void IlpSubset::buildConstraints()
                 sum = 0;
                 for(int s = 0; s < _m; ++s)
                 {
-                    for(int b = 0; b < _M; ++b)
+                    for(int b = 0; b < bits(s); ++b)
                     {
                         sum += _bitcA[b][s][i] + _bitcB[b][s][i];
                     }
@@ -784,13 +779,13 @@ void IlpSubset::buildConstraints()
             {
                 GRBLinExpr sumA;
                 sumA = 0;
-                for(int b = 0; b < _M; ++b)
+                for(int b = 0; b < bits(s); ++b)
                 {
                     sumA += _bitcA[b][s][i] * pow(2, b);
                 }
                 GRBLinExpr sumB;
                 sumB = 0;
-                for (int b = 0; b < _M; ++b) {
+                for(int b = 0; b < bits(s); ++b) {
                     sumB += _bitcB[b][s][i] * pow(2, b);
                 }
                 _model.addConstr(_cA[s][i] == sumA);
@@ -870,10 +865,10 @@ void IlpSubset::buildConstraints()
                 {
                     for(int i = 1; i < _n; ++i)
                     {
-                        _model.addConstr(_cA[s][i] <= _cmax * _adA[s] + _base - _base * _adA[s]);
+                        _model.addConstr(_cA[s][i] <= _cmax[s] * _adA[s] + _base - _base * _adA[s]);
                         _model.addConstr(_cA[s][i] >= _base * _adA[s]);
 
-                        _model.addConstr(_cB[s][i] <= _cmax * _adB[s] + _base - _base * _adB[s]);
+                        _model.addConstr(_cB[s][i] <= _cmax[s] * _adB[s] + _base - _base * _adB[s]);
                         _model.addConstr(_cB[s][i] >= _base * _adB[s]);
                     }
                 }
@@ -1012,7 +1007,7 @@ void IlpSubset::buildSlotConstraints(const int s, const int limit)
 /// Clones sharing a slot have equal copy-number bits; slots are ordered by the weighted sum of their clones
 void IlpSubset::buildPairwiseConstraints(const int s, const int limit)
 {
-    for(int b = 0; b < _M; ++b)
+    for(int b = 0; b < bits(s); ++b)
     {
         for(int l = 0; l < limit; ++l)
         {
@@ -1233,16 +1228,17 @@ void IlpSubset::fixSampleClonal()
     const std::vector<SampleClonalEntry>& entries = _sampleClonal.entries();
     for(std::vector<SampleClonalEntry>::const_iterator entry = entries.begin(); entry != entries.end(); ++entry)
     {
+        const int upper = upperCN(entry->cluster);
         for(int clone = 1; clone < _n; ++clone)
         {
             _model.addConstr(_cA[entry->cluster][clone] - entry->cnA <=
-                             _cmax * (1.0 - _x[clone][entry->sample]));
+                             upper * (1.0 - _x[clone][entry->sample]));
             _model.addConstr(entry->cnA - _cA[entry->cluster][clone] <=
-                             _cmax * (1.0 - _x[clone][entry->sample]));
+                             upper * (1.0 - _x[clone][entry->sample]));
             _model.addConstr(_cB[entry->cluster][clone] - entry->cnB <=
-                             _cmax * (1.0 - _x[clone][entry->sample]));
+                             upper * (1.0 - _x[clone][entry->sample]));
             _model.addConstr(entry->cnB - _cB[entry->cluster][clone] <=
-                             _cmax * (1.0 - _x[clone][entry->sample]));
+                             upper * (1.0 - _x[clone][entry->sample]));
         }
     }
 }
@@ -1287,7 +1283,7 @@ void IlpSubset::buildNext()
     {
         for(int i = 0; i < _n; ++i)
         {
-            for(int b = 0; b < _M; ++b)
+            for(int b = 0; b < bits(s); ++b)
             {
                 if(round(_bitcA[b][s][i].get(GRB_DoubleAttr_X)) == 1)
                 {
@@ -1298,7 +1294,7 @@ void IlpSubset::buildNext()
                 }
             }
 
-            for(int b = 0; b < _M; ++b)
+            for(int b = 0; b < bits(s); ++b)
             {
                 if(round(_bitcB[b][s][i].get(GRB_DoubleAttr_X)) == 1)
                 {
@@ -1398,9 +1394,26 @@ int IlpSubset::upperCN(const int s) const
 {
     if(_cn.count(s) > 0)
     {
-        return std::max(_cn.at(s).first + _cn.at(s).second, _cmax);
+        return std::max(_cn.at(s).first + _cn.at(s).second, _cmax[s]);
     }
-    return _cmax;
+    return _cmax[s];
+}
+
+
+int IlpSubset::bits(const int s) const
+{
+    return static_cast<int>(floor(log2(std::max(upperCN(s), 1)))) + 1;
+}
+
+
+int IlpSubset::maxBits() const
+{
+    int max = 1;
+    for(int s = 0; s < _m; ++s)
+    {
+        max = std::max(max, bits(s));
+    }
+    return max;
 }
 
 

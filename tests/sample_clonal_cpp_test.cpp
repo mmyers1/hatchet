@@ -49,7 +49,12 @@ int main(int argc, char** argv)
                 }
             }
             DoubleArray purities(samples.size(), 0.5);
-            sampleClonal.validate(6, 1, ampdel, ampdelExempt, cnstates, weights, purities, std::stod(argv[3]));
+            IntArray cmax(3, 6);
+            if(scenario == "cmax-exempt")
+            {
+                cmax[0] = 8;
+            }
+            sampleClonal.validate(cmax, 1, ampdel, ampdelExempt, cnstates, weights, purities, std::stod(argv[3]));
             return 0;
         }
         DoubleMatrix R(3, DoubleArray(1, 5.0));

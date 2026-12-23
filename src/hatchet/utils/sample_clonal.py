@@ -355,9 +355,12 @@ def validate_sample_clonal_constraints(
     max_homdel_size=0.005,
     ampdel_exempt=None,
     cluster_cnstates=None,
+    cluster_cn_max=None,
 ):
     positive_entries = [entry for entry in resolved.entries if purities[entry.sample_index] > tol]
     ampdel_exempt = {str(cluster_id) for cluster_id in (ampdel_exempt or ())}
+    # cluster ID -> its own maximum total copy number, overriding cn_max
+    cluster_cn_max = {str(cluster_id): bound for cluster_id, bound in (cluster_cn_max or {}).items()}
     weight_by_cluster = None
     if weights is not None:
         if hasattr(weights, 'items'):
@@ -369,13 +372,14 @@ def validate_sample_clonal_constraints(
     total_weight = sum(weight_by_cluster.values()) if weight_by_cluster else 0.0
 
     for entry in positive_entries:
-        if entry.total_copy_number > cn_max:
+        cluster_id = str(resolved.cluster_ids[entry.cluster_index])
+        upper_bound = cluster_cn_max.get(cluster_id, cn_max)
+        if entry.total_copy_number > upper_bound:
             raise _format_error(
                 resolved.source,
                 entry.source_entry.line_number,
-                f'sample-clonal total copy number {entry.total_copy_number} exceeds copy-number bound {cn_max}',
+                f'sample-clonal total copy number {entry.total_copy_number} exceeds copy-number bound {upper_bound}',
             )
-        cluster_id = str(resolved.cluster_ids[entry.cluster_index])
         cluster_weight = weight_by_cluster.get(cluster_id, 0.0) if weight_by_cluster else 0.0
         if (
             entry.total_copy_number == 0

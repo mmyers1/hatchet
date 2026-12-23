@@ -26,6 +26,7 @@ class ILPSubset:
         max_homdel_size=0.005,
         ampdel_exempt=None,
         cluster_cnstates=None,
+        cluster_cn_max=None,
     ):
 
         # Each ILPSubset maintains its own data, so make a deep-copy of passed-in DataFrames
@@ -56,6 +57,8 @@ class ILPSubset:
         self.ampdel_exempt = frozenset(ampdel_exempt or ())
         # cluster ID -> its own limit on distinct tumor states (None for no limit), overriding d
         self.cluster_cnstates = dict(cluster_cnstates or {})
+        # cluster ID -> its own maximum total copy number, overriding cn_max
+        self.cluster_cn_max = dict(cluster_cn_max or {})
 
         self.tol = 0.001
 
@@ -92,6 +95,7 @@ class ILPSubset:
             max_homdel_size=self.max_homdel_size,
             ampdel_exempt=self.ampdel_exempt,
             cluster_cnstates=self.cluster_cnstates,
+            cluster_cn_max=self.cluster_cn_max,
         )
 
     def __str__(self):
@@ -113,7 +117,11 @@ class ILPSubset:
 
     @property
     def M(self):
-        return math.floor(math.log2(self.cn_max)) + 1
+        return max(self.bits(cluster_id) for cluster_id in self.cluster_ids)
+
+    def bits(self, cluster_id):
+        """Number of bits that encode the copy numbers of a cluster, from its own upper bound."""
+        return math.floor(math.log2(self.copy_number_upper_bound(cluster_id))) + 1
 
     @property
     def base(self):
@@ -163,10 +171,8 @@ class ILPSubset:
 
         m, n, k = self.m, self.n, self.k
         f_a, f_b = self.f_a, self.f_b
-        cn_max = self.cn_max
-        copy_numbers = self.copy_numbers
         mode_t = self.mode
-        _M = self.M
+        _bits = [self.bits(cluster_id) for cluster_id in self.cluster_ids]
         _base = self.base
         bounds, conflicts = self.compute_fixed_bounds()
         self._bounds = bounds
@@ -185,7 +191,7 @@ class ILPSubset:
             cluster_id = f_a.index[_m]
 
             # upper bound for solver
-            ub = max(sum(copy_numbers.get(cluster_id, (0, 0))), cn_max)
+            ub = self.copy_number_upper_bound(cluster_id)
 
             for _k in range(k):
                 yA[(_m, _k)] = pe.Var(bounds=(0, np.inf), domain=pe.Reals)
@@ -215,8 +221,10 @@ class ILPSubset:
         bitcA = {}
         bitcB = {}
         if mode_t == 'FULL':
-            for _b in range(_M):
+            for _b in range(max(_bits)):
                 for _m in range(m):
+                    if _b >= _bits[_m]:
+                        continue
                     for _n in range(n):
                         bitcA[(_b, _m, _n)] = pe.Var(bounds=(0, 1), domain=pe.Binary)
                         model.add_component(
@@ -241,8 +249,10 @@ class ILPSubset:
         vA = {}
         vB = {}
         if mode_t == 'FULL':
-            for _b in range(_M):
+            for _b in range(max(_bits)):
                 for _m in range(m):
+                    if _b >= _bits[_m]:
+                        continue
                     for _n in range(n):
                         for _k in range(k):
                             vA[(_b, _m, _n, _k)] = pe.Var(bounds=(0, 1), domain=pe.Reals)
@@ -288,7 +298,7 @@ class ILPSubset:
 
                     sum_a = 0
                     for _n in range(n):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             sum_a += vA[(_b, _m, _n, _k)] * math.pow(2, _b)
                             model.constraints.add(vA[(_b, _m, _n, _k)] <= bitcA[(_b, _m, _n)])
                             model.constraints.add(vA[(_b, _m, _n, _k)] <= self.u[_n][_k])
@@ -301,7 +311,7 @@ class ILPSubset:
 
                     sum_b = 0
                     for _n in range(n):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             sum_b += vB[(_b, _m, _n, _k)] * math.pow(2, _b)
                             model.constraints.add(vB[(_b, _m, _n, _k)] <= bitcB[(_b, _m, _n)])
                             model.constraints.add(vB[(_b, _m, _n, _k)] <= self.u[_n][_k])
@@ -313,7 +323,7 @@ class ILPSubset:
                 for _k in range(k):
                     _sum = 0
                     for _m in range(m):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             _sum += bitcA[(_b, _m, _n)] + bitcB[(_b, _m, _n)]
                     model.constraints.add(_sum >= self.u[_n][_k])
 
@@ -322,7 +332,7 @@ class ILPSubset:
                 for _n in range(n):
                     sum_a = 0
                     sum_b = 0
-                    for _b in range(_M):
+                    for _b in range(_bits[_m]):
                         sum_a += bitcA[(_b, _m, _n)] * math.pow(2, _b)
                         sum_b += bitcB[(_b, _m, _n)] * math.pow(2, _b)
 
@@ -347,10 +357,11 @@ class ILPSubset:
             self.build_homdel_constraints(model)
 
             for _m in adA:
+                ub = self.copy_number_upper_bound(self.cluster_ids[_m])
                 for _n in range(1, n):
-                    model.constraints.add(self.cA[_m][_n] <= cn_max * adA[_m] + _base - _base * adA[_m])
+                    model.constraints.add(self.cA[_m][_n] <= ub * adA[_m] + _base - _base * adA[_m])
                     model.constraints.add(self.cA[_m][_n] >= _base * adA[_m])
-                    model.constraints.add(self.cB[_m][_n] <= cn_max * adB[_m] + _base - _base * adB[_m])
+                    model.constraints.add(self.cB[_m][_n] <= ub * adB[_m] + _base - _base * adB[_m])
                     model.constraints.add(self.cB[_m][_n] >= _base * adB[_m])
 
         if mode_t == 'UARCH':
@@ -401,7 +412,11 @@ class ILPSubset:
             print(str(self))
 
     def copy_number_upper_bound(self, cluster_id):
-        return max(sum(self.copy_numbers.get(cluster_id, (0, 0))), self.cn_max)
+        """Maximum total copy number A + B of a cluster: its own bound in cluster_cn_max, else the global cn_max.
+
+        A clonal cluster whose fixed total is larger keeps that total.
+        """
+        return max(sum(self.copy_numbers.get(cluster_id, (0, 0))), self.cluster_cn_max.get(cluster_id, self.cn_max))
 
     def compute_fixed_bounds(self):
         """Derive variable bounds from fixed values.
@@ -575,19 +590,20 @@ class ILPSubset:
         model.sample_clonal_constraints = pe.ConstraintList()
         if self.mode == 'FULL':
             for entry in self.sample_clonal.entries:
+                ub = self.copy_number_upper_bound(self.cluster_ids[entry.cluster_index])
                 for clone_index in range(1, self.n):
                     clone_present = presence[(clone_index, entry.sample_index)]
                     model.sample_clonal_constraints.add(
-                        self.cA[entry.cluster_index][clone_index] - entry.cn_a <= self.cn_max * (1 - clone_present)
+                        self.cA[entry.cluster_index][clone_index] - entry.cn_a <= ub * (1 - clone_present)
                     )
                     model.sample_clonal_constraints.add(
-                        entry.cn_a - self.cA[entry.cluster_index][clone_index] <= self.cn_max * (1 - clone_present)
+                        entry.cn_a - self.cA[entry.cluster_index][clone_index] <= ub * (1 - clone_present)
                     )
                     model.sample_clonal_constraints.add(
-                        self.cB[entry.cluster_index][clone_index] - entry.cn_b <= self.cn_max * (1 - clone_present)
+                        self.cB[entry.cluster_index][clone_index] - entry.cn_b <= ub * (1 - clone_present)
                     )
                     model.sample_clonal_constraints.add(
-                        entry.cn_b - self.cB[entry.cluster_index][clone_index] <= self.cn_max * (1 - clone_present)
+                        entry.cn_b - self.cB[entry.cluster_index][clone_index] <= ub * (1 - clone_present)
                     )
 
     def overlay_fixed_matrix(self, matrix, values):
@@ -626,8 +642,9 @@ class ILPSubset:
                         hcA[_m][_n] = self.copy_numbers[cluster_id][0]
                         hcB[_m][_n] = self.copy_numbers[cluster_id][1]
                     else:
-                        a = min(targetA[_m][start_samples[_n]], self.cn_max)
-                        b = min(targetB[_m][start_samples[_n]], self.cn_max)
+                        cn_max = self.copy_number_upper_bound(cluster_id)
+                        a = min(targetA[_m][start_samples[_n]], cn_max)
+                        b = min(targetB[_m][start_samples[_n]], cn_max)
 
                         if self.ampdel_applies(cluster_id):
                             base = self.base
@@ -643,18 +660,18 @@ class ILPSubset:
                             a = max(a, base) if adA >= 0 else min(a, base)
                             b = max(b, base) if adB >= 0 else min(b, base)
 
-                            if a + b > self.cn_max:
-                                a = self.cn_max - base
-                                b = self.cn_max - a
+                            if a + b > cn_max:
+                                a = cn_max - base
+                                b = cn_max - a
 
-                        if a + b <= self.cn_max:
+                        if a + b <= cn_max:
                             hcA[_m][_n] = a
                             hcB[_m][_n] = b
                         else:
                             hcA[_m][_n] = a
-                            hcB[_m][_n] = max(self.cn_max - a, 0)
+                            hcB[_m][_n] = max(cn_max - a, 0)
 
-                        assert hcA[_m][_n] + hcB[_m][_n] <= self.cn_max
+                        assert hcA[_m][_n] + hcB[_m][_n] <= cn_max
                         assert hcA[_m][_n] >= 0
                         assert hcB[_m][_n] >= 0
 
@@ -1001,6 +1018,7 @@ class ILPSubsetSplit(ILPSubset):
         max_homdel_size=0.005,
         ampdel_exempt=None,
         cluster_cnstates=None,
+        cluster_cn_max=None,
     ):
 
         # Each ILPSubset maintains its own data, so make a deep-copy of passed-in DataFrames
@@ -1038,6 +1056,8 @@ class ILPSubsetSplit(ILPSubset):
         self.ampdel_exempt = frozenset(ampdel_exempt or ())
         # cluster ID -> its own limit on distinct tumor states (None for no limit), overriding d
         self.cluster_cnstates = dict(cluster_cnstates or {})
+        # cluster ID -> its own maximum total copy number, overriding cn_max
+        self.cluster_cn_max = dict(cluster_cn_max or {})
 
         self.tol = 0.001
 
@@ -1077,16 +1097,15 @@ class ILPSubsetSplit(ILPSubset):
             max_homdel_size=self.max_homdel_size,
             ampdel_exempt=self.ampdel_exempt,
             cluster_cnstates=self.cluster_cnstates,
+            cluster_cn_max=self.cluster_cn_max,
         )
 
     def create_model(self, pprint=False):
 
         m, n, k = self.m, self.n, self.k
         f_a = self.f_a
-        cn_max = self.cn_max
-        copy_numbers = self.copy_numbers
         mode_t = self.mode
-        _M = self.M
+        _bits = [self.bits(cluster_id) for cluster_id in self.cluster_ids]
         _base = self.base
         bounds, conflicts = self.compute_fixed_bounds()
         self._bounds = bounds
@@ -1105,7 +1124,7 @@ class ILPSubsetSplit(ILPSubset):
             cluster_id = f_a.index[_m]
 
             # upper bound for solver
-            ub = max(sum(copy_numbers.get(cluster_id, (0, 0))), cn_max)
+            ub = self.copy_number_upper_bound(cluster_id)
 
             for _k in range(k):
 
@@ -1139,8 +1158,10 @@ class ILPSubsetSplit(ILPSubset):
         bitcA = {}
         bitcB = {}
         if mode_t == 'FULL':
-            for _b in range(_M):
+            for _b in range(max(_bits)):
                 for _m in range(m):
+                    if _b >= _bits[_m]:
+                        continue
                     for _n in range(n):
                         bitcA[(_b, _m, _n)] = pe.Var(bounds=(0, 1), domain=pe.Binary)
                         model.add_component(
@@ -1165,8 +1186,10 @@ class ILPSubsetSplit(ILPSubset):
         vA = {}
         vB = {}
         if mode_t == 'FULL':
-            for _b in range(_M):
+            for _b in range(max(_bits)):
                 for _m in range(m):
+                    if _b >= _bits[_m]:
+                        continue
                     for _n in range(n):
                         for _k in range(k):
                             vA[(_b, _m, _n, _k)] = pe.Var(bounds=(0, 1), domain=pe.Reals)
@@ -1218,7 +1241,7 @@ class ILPSubsetSplit(ILPSubset):
 
                     sum_a = 0
                     for _n in range(n):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             sum_a += vA[(_b, _m, _n, _k)] * math.pow(2, _b)
                             model.constraints.add(vA[(_b, _m, _n, _k)] <= bitcA[(_b, _m, _n)])
                             model.constraints.add(vA[(_b, _m, _n, _k)] <= self.u[_n][_k])
@@ -1231,7 +1254,7 @@ class ILPSubsetSplit(ILPSubset):
 
                     sum_b = 0
                     for _n in range(n):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             sum_b += vB[(_b, _m, _n, _k)] * math.pow(2, _b)
                             model.constraints.add(vB[(_b, _m, _n, _k)] <= bitcB[(_b, _m, _n)])
                             model.constraints.add(vB[(_b, _m, _n, _k)] <= self.u[_n][_k])
@@ -1243,7 +1266,7 @@ class ILPSubsetSplit(ILPSubset):
                 for _k in range(k):
                     _sum = 0
                     for _m in range(m):
-                        for _b in range(_M):
+                        for _b in range(_bits[_m]):
                             _sum += bitcA[(_b, _m, _n)] + bitcB[(_b, _m, _n)]
                     model.constraints.add(_sum >= self.u[_n][_k])
 
@@ -1252,7 +1275,7 @@ class ILPSubsetSplit(ILPSubset):
                 for _n in range(n):
                     sum_a = 0
                     sum_b = 0
-                    for _b in range(_M):
+                    for _b in range(_bits[_m]):
                         sum_a += bitcA[(_b, _m, _n)] * math.pow(2, _b)
                         sum_b += bitcB[(_b, _m, _n)] * math.pow(2, _b)
 
@@ -1277,10 +1300,11 @@ class ILPSubsetSplit(ILPSubset):
             self.build_homdel_constraints(model)
 
             for _m in adA:
+                ub = self.copy_number_upper_bound(self.cluster_ids[_m])
                 for _n in range(1, n):
-                    model.constraints.add(self.cA[_m][_n] <= cn_max * adA[_m] + _base - _base * adA[_m])
+                    model.constraints.add(self.cA[_m][_n] <= ub * adA[_m] + _base - _base * adA[_m])
                     model.constraints.add(self.cA[_m][_n] >= _base * adA[_m])
-                    model.constraints.add(self.cB[_m][_n] <= cn_max * adB[_m] + _base - _base * adB[_m])
+                    model.constraints.add(self.cB[_m][_n] <= ub * adB[_m] + _base - _base * adB[_m])
                     model.constraints.add(self.cB[_m][_n] >= _base * adB[_m])
 
         if mode_t == 'UARCH':

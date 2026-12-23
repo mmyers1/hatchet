@@ -140,6 +140,17 @@ public:
         return _ampdelExempt;
     }
 
+    const StringSet& cmaxExempt() const
+    {
+        return _cmaxExempt;
+    }
+
+    /// Maximum copy number of the clusters exempt from -e (0 when inferred from fractions)
+    int focalmax() const
+    {
+        return _focalmax;
+    }
+
     const StringSet& cnstatesExempt() const
     {
         return _cnstatesExempt;
@@ -215,6 +226,10 @@ private:
     bool _f;
     /// Cluster IDs exempt from the amp-del constraint
     StringSet _ampdelExempt;
+    /// Cluster IDs exempt from the maximum copy number -e
+    StringSet _cmaxExempt;
+    /// Maximum copy number of the clusters exempt from -e (0 when inferred from fractions)
+    int _focalmax;
     /// Cluster IDs exempt from the -d limit on distinct tumor copy-number states
     StringSet _cnstatesExempt;
     /// Cluster IDs with their own limit on distinct tumor copy-number states

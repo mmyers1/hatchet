@@ -66,6 +66,37 @@ def resolve_cluster_cnstates(d, cnstates_exempt, cluster_cnstates, cluster_ids):
     return {known[label]: limit for label, limit in requested.items()}
 
 
+def resolve_cluster_cn_max(cn_max, cmax_exempt, focal_max, fractions):
+    """Maximum total copy number of every cluster exempt from the global maximum cn_max, as cluster ID -> bound.
+
+    An exempt cluster is bounded by max(cn_max, focal_max) when a focal maximum is given, and otherwise by
+    max(cn_max, ceil(F)), where F is its largest fractional total copy number across the samples of `fractions` (a
+    cluster-by-sample frame of scaled read-depth ratios). The second rule is the one that infers the global maximum
+    when none is given. Labels are matched as strings, so that IDs given on the command line resolve to the seg
+    file's #ID dtype.
+    """
+    if focal_max is not None and focal_max < 0:
+        raise ValueError('The focal maximum copy number must be a non-negative integer')
+    if not cmax_exempt:
+        if focal_max:
+            raise ValueError('A focal maximum copy number requires clusters exempt from the maximum copy number')
+        return {}
+
+    known = {str(cluster_id): cluster_id for cluster_id in fractions.index}
+    unknown = [label for label in map(str, cmax_exempt) if label not in known]
+    if unknown:
+        raise ValueError(f'Maximum copy number exempt clusters not found in the seg file: {", ".join(unknown)}')
+
+    bounds = {}
+    for cluster_id in (known[label] for label in map(str, cmax_exempt)):
+        if focal_max:
+            bound = int(focal_max)
+        else:
+            bound = int(np.ceil(np.nanmax(fractions.loc[cluster_id].values)))
+        bounds[cluster_id] = max(int(cn_max), bound)
+    return bounds
+
+
 def solve(
     clonal,
     bbc_file,
@@ -92,6 +123,8 @@ def solve(
     ampdel_exempt=None,
     cnstates_exempt=None,
     cluster_cnstates=None,
+    cmax_exempt=None,
+    focal_max=None,
 ):
 
     if not np.isfinite(max_homdel_size) or not 0 <= max_homdel_size <= 1:
@@ -199,6 +232,12 @@ def solve(
         cn_max = max(1, int(np.ceil(np.nanmax(rdr.values))))
         if resolved_sample_clonal is not None:
             cn_max = max(cn_max, max(entry.total_copy_number for entry in resolved_sample_clonal.entries))
+    cluster_cn_max = resolve_cluster_cn_max(cn_max, cmax_exempt, focal_max, rdr)
+    if cluster_cn_max:
+        sp.log(
+            msg='Maximum copy numbers of the exempt clusters = \n' + str(pd.Series(cluster_cn_max)) + '\n',
+            level='INFO',
+        )
 
     if resolved_sample_clonal is not None:
         validate_sample_clonal_constraints(
@@ -212,6 +251,7 @@ def solve(
             max_homdel_size=max_homdel_size,
             ampdel_exempt=ampdel_exempt,
             cluster_cnstates=cluster_cnstates,
+            cluster_cn_max=cluster_cn_max,
         )
 
     resolved_fixed_matrix = None
@@ -235,6 +275,7 @@ def solve(
             max_homdel_size=max_homdel_size,
             ampdel_exempt=ampdel_exempt,
             cluster_cnstates=cluster_cnstates,
+            cluster_cn_max=cluster_cn_max,
         )
 
     if not binwise:
@@ -256,6 +297,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             ilp.create_model(pprint=True)
             return _finalize_solution(
@@ -282,6 +324,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             return _finalize_solution(
                 cd.run(
@@ -314,6 +357,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             cd_result = cd.run(
                 solver_type=solver,
@@ -343,6 +387,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             ilp.create_model()
             ilp.hot_start(cA, cB, u)
@@ -417,6 +462,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             ilp.create_model(pprint=True)
             return _finalize_solution(
@@ -446,6 +492,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             return _finalize_solution(
                 cd.run(
@@ -481,6 +528,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             cd_result = cd.run(
                 solver_type=solver,
@@ -513,6 +561,7 @@ def solve(
                 max_homdel_size=max_homdel_size,
                 ampdel_exempt=ampdel_exempt,
                 cluster_cnstates=cluster_cnstates,
+                cluster_cn_max=cluster_cn_max,
             )
             ilp.create_model()
             ilp.hot_start(cA, cB, u)

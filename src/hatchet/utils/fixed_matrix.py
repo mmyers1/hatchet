@@ -309,8 +309,11 @@ def validate_fixed_matrix(
     max_homdel_size=0.005,
     ampdel_exempt=None,
     cluster_cnstates=None,
+    cluster_cn_max=None,
 ):
     values = _resolved_values(fixed_matrix)
+    # cluster ID -> its own maximum total copy number, overriding cn_max
+    cluster_cn_max = {str(cluster_id): bound for cluster_id, bound in (cluster_cn_max or {}).items()}
     copy_numbers = _copy_numbers_by_cluster(copy_numbers)
     ampdel_exempt = {str(cluster_id) for cluster_id in (ampdel_exempt or ())}
     if base is None:
@@ -321,7 +324,8 @@ def validate_fixed_matrix(
             continue
 
         cluster_label = str(fixed_matrix.cluster_ids[entry.row_index])
-        upper_bound = cn_max if cn_max is not None and cn_max > 0 else None
+        upper_bound = cluster_cn_max.get(cluster_label, cn_max)
+        upper_bound = upper_bound if upper_bound is not None and upper_bound > 0 else None
         if cluster_label in copy_numbers:
             clonal_state = copy_numbers[cluster_label]
             clonal_total = sum(clonal_state)
@@ -346,7 +350,8 @@ def validate_fixed_matrix(
 
     for cluster_index, cluster_id in enumerate(fixed_matrix.cluster_ids):
         cluster_label = str(cluster_id)
-        upper_bound = cn_max if cn_max is not None and cn_max > 0 else None
+        upper_bound = cluster_cn_max.get(cluster_label, cn_max)
+        upper_bound = upper_bound if upper_bound is not None and upper_bound > 0 else None
         if cluster_label in copy_numbers:
             clonal_total = sum(copy_numbers[cluster_label])
             upper_bound = clonal_total if upper_bound is None else max(upper_bound, clonal_total)

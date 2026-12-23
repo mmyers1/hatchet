@@ -1632,6 +1632,26 @@ def test_cpp_sample_clonal_validation_skips_ampdel_exempt_clusters(tmp_path, cpp
     subprocess.run([str(cpp_sample_clonal_reader), str(path), 'ampdel-exempt', '0.005'], check=True)
 
 
+def test_cpp_sample_clonal_validation_uses_the_bound_of_cmax_exempt_clusters(tmp_path, cpp_sample_clonal_reader):
+    header = f'{FORMAT_MARKER}\nsample\tcluster\tcn_a\tcn_b\n'
+    # The cmax-exempt scenario raises the bound of c1 from 6 to 8; c2 keeps 6
+    path = _write_sample_clonal(tmp_path, header + 'Tumor\tc1\t7\t1\nTumor\tc2\t2\t1\n')
+
+    result = subprocess.run(
+        [str(cpp_sample_clonal_reader), str(path), 'default', '0.005'], text=True, capture_output=True
+    )
+    assert result.returncode == 1
+    assert 'exceeds copy-number bound 6' in result.stderr
+    subprocess.run([str(cpp_sample_clonal_reader), str(path), 'cmax-exempt', '0.005'], check=True)
+
+    path = _write_sample_clonal(tmp_path, header + 'Tumor\tc1\t2\t1\nTumor\tc2\t7\t1\n')
+    result = subprocess.run(
+        [str(cpp_sample_clonal_reader), str(path), 'cmax-exempt', '0.005'], text=True, capture_output=True
+    )
+    assert result.returncode == 1
+    assert 'exceeds copy-number bound 6' in result.stderr
+
+
 def test_compute_cn_documentation_covers_sample_clonal_contract():
     documentation = (Path(__file__).parents[1] / 'docs' / 'source' / 'doc_compute_cn.md').read_text()
 

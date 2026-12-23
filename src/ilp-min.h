@@ -28,7 +28,7 @@ public:
     IlpSubset(const int n,
               const int m,
               const int k,
-              const int maxc,
+              const IntArray& cmax,
               const IntArray& cnstates,
               const double mu,
               const double maxHomdelSize,
@@ -130,7 +130,7 @@ public:
     void printValues();
 
     static std::pair<IntMatrix, IntMatrix> firstHotStart(const DoubleMatrix &FA, const DoubleMatrix &FB, const int m, const int k, const int n,
-                                                         const int cmax, const IntArray& cnstates, const int base, const bool ampdel, const IntSet& ampdelExempt,
+                                                         const IntArray& cmax, const IntArray& cnstates, const int base, const bool ampdel, const IntSet& ampdelExempt,
                                                          const CNMap& cn);
 
     /// Maximum number of distinct tumor states of segment s, or 0 when no limit applies: clonal segments are fixed,
@@ -207,6 +207,10 @@ private:
     double symmCoeff(const int index);
     /// Upper bound on the total copy number of segment s
     int upperCN(const int s) const;
+    /// Number of bits that encode the copy numbers of segment s
+    int bits(const int s) const;
+    /// Largest number of bits over all segments
+    int maxBits() const;
 
     /// Number of clones
     const int _n;
@@ -214,8 +218,8 @@ private:
     const int _m;
     /// Number of samples
     const int _k;
-    /// Maximum copy number
-    const int _cmax;
+    /// Maximum total copy number of each segment
+    const IntArray& _cmax;
     /// Maximum number of distinct tumor copy-number states of each segment (-1 for no limit)
     const IntArray& _cnstates;
     ///
@@ -252,7 +256,7 @@ private:
     DoubleMatrix _barU;
     ///
     MODE_t _mode;
-    /// Maximum B-allele copy number
+    /// Largest number of copy-number bits over all segments; segment s uses the first bits(s)
     const int _M;
 
     /// Bounds on cA[s][i] and cB[s][i] implied by fixed values

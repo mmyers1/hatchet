@@ -56,7 +56,7 @@ public:
     SampleClonalCalibration calibrate(const DoubleMatrix& R, const int samples) const;
     int maxTotalCopyNumber() const;
     bool samplesCompatible(const int left, const int right) const;
-    void validate(const int cmax,
+    void validate(const IntArray& cmax,
                   const int base,
                   const bool ampdel,
                   const IntSet& ampdelExempt,

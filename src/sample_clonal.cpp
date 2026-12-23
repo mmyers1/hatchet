@@ -289,7 +289,7 @@ bool SampleClonal::samplesCompatible(const int left, const int right) const
 }
 
 
-void SampleClonal::validate(const int cmax,
+void SampleClonal::validate(const IntArray& cmax,
                             const int base,
                             const bool ampdel,
                             const IntSet& ampdelExempt,
@@ -308,11 +308,11 @@ void SampleClonal::validate(const int cmax,
         {
             continue;
         }
-        if(entry->total() > cmax)
+        if(entry->total() > cmax[entry->cluster])
         {
             throw formatError(_source, entry->line,
                               "sample-clonal total copy number exceeds copy-number bound " +
-                              std::to_string(cmax));
+                              std::to_string(cmax[entry->cluster]));
         }
         if(entry->total() == 0 && totalWeight > 0.0 && weights[entry->cluster] > 0.0 &&
            weights[entry->cluster] / totalWeight >= maxHomdelSize)

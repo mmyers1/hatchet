@@ -662,6 +662,25 @@ def test_cpp_fixed_matrix_validation_skips_ampdel_exempt_clusters(tmp_path, cpp_
     subprocess.run([str(cpp_fixed_matrix_reader), str(fixed_path), '3', 'ampdel-exempt'], check=True)
 
 
+def test_cpp_fixed_matrix_validation_uses_the_bound_of_cmax_exempt_clusters(tmp_path, cpp_fixed_matrix_reader):
+    header = f'{FORMAT_MARKER}\n# clones 3\nmatrix\trow\tcolumn\tvalue\n'
+    # The cmax-exempt scenario raises the bound of cluster1 from 6 to 10; cluster2 keeps 6
+    exempt_path = _write_fixed_matrix(tmp_path, header + 'A\tcluster1\tclone1\t8\nB\tcluster1\tclone1\t2\n')
+
+    result = subprocess.run([str(cpp_fixed_matrix_reader), str(exempt_path), '3'], text=True, capture_output=True)
+    assert result.returncode == 1
+    assert 'exceeds the copy-number bound' in result.stderr
+    subprocess.run([str(cpp_fixed_matrix_reader), str(exempt_path), '3', 'cmax-exempt'], check=True)
+
+    for rows in ('A\tcluster2\tclone1\t7\n', 'A\tcluster1\tclone1\t8\nB\tcluster1\tclone1\t3\n'):
+        path = _write_fixed_matrix(tmp_path, header + rows)
+        result = subprocess.run(
+            [str(cpp_fixed_matrix_reader), str(path), '3', 'cmax-exempt'], text=True, capture_output=True
+        )
+        assert result.returncode == 1
+        assert 'exceeds the copy-number bound' in result.stderr
+
+
 def test_cpp_fixed_matrix_homdel_validation_uses_custom_inclusive_cutoff(
     tmp_path,
     cpp_fixed_matrix_reader,

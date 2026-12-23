@@ -282,7 +282,7 @@ FixedMatrix FixedMatrix::read(const std::string& filename,
     return result;
 }
 
-void FixedMatrix::validate(const int cmax,
+void FixedMatrix::validate(const IntArray& cmax,
                            const double mu,
                            const int base,
                            const bool ampdel,
@@ -306,7 +306,7 @@ void FixedMatrix::validate(const int cmax,
             continue;
         }
 
-        int upper = cmax;
+        int upper = cmax[it->row];
         CNMap::const_iterator clonal = copyNumbers.find(it->row);
         if(clonal != copyNumbers.end())
         {
@@ -328,7 +328,7 @@ void FixedMatrix::validate(const int cmax,
 
     for(int segment = 0; segment < static_cast<int>(weights.size()); ++segment)
     {
-        int upper = cmax;
+        int upper = cmax[segment];
         CNMap::const_iterator clonal = copyNumbers.find(segment);
         if(clonal != copyNumbers.end())
         {
@@ -440,7 +440,7 @@ void FixedMatrix::validate(const int cmax,
 }
 
 
-void FixedMatrix::validate(const int cmax,
+void FixedMatrix::validate(const IntArray& cmax,
                            const double mu,
                            const int base,
                            const bool ampdel,

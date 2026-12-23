@@ -176,6 +176,27 @@ def parsing_arguments(args=None):
         ),
     )
     parser.add_argument(
+        '--cmax-exempt',
+        type=str,
+        required=False,
+        default=config.compute_cn.cmaxexempt,
+        help=(
+            'Comma-separated cluster IDs exempt from the maximum copy number (-eD/-eT). Each is bounded by --focalmax '
+            'when given, and otherwise by the ceiling of its largest scaled fractional copy number (default: none)'
+        ),
+    )
+    parser.add_argument(
+        '--focalmax',
+        type=int,
+        required=False,
+        default=config.compute_cn.focalmax,
+        help=(
+            'Maximum copy-number value of the clusters listed in --cmax-exempt, with and without a WGD; it applies '
+            'where it exceeds the maximum copy number (default: None, 0 means inferred from scaled fractional copy '
+            'numbers)'
+        ),
+    )
+    parser.add_argument(
         '-ts',
         '--minsize',
         type=float,
@@ -454,6 +475,26 @@ def parsing_arguments(args=None):
         args.tetraploidcmax = None
     if args.tetraploidcmax is not None and args.tetraploidcmax <= 0:
         raise ValueError(error('The maximum tetraploid copy number a positive non-zero integer!'))
+    cmax_exempt = None
+    if args.cmax_exempt is not None:
+        cmax_exempt = list(dict.fromkeys(c.strip() for c in str(args.cmax_exempt).split(',') if c.strip()))
+        if not cmax_exempt:
+            raise ValueError(error('No cluster IDs were given to --cmax-exempt!'))
+    if args.focalmax == 0:
+        args.focalmax = None
+    if args.focalmax is not None:
+        if args.focalmax < 0:
+            raise ValueError(error('The focal maximum copy number --focalmax must be a non-negative integer!'))
+        if cmax_exempt is None:
+            raise ValueError(error('--focalmax requires --cmax-exempt, the clusters that it bounds!'))
+        for ploidy, cmax in (('diploid', args.diploidcmax), ('tetraploid', args.tetraploidcmax)):
+            if cmax is not None and args.focalmax <= cmax:
+                sys.stderr.write(
+                    warning(
+                        '# WARNING: --focalmax {} does not exceed the {} maximum copy number {}, which therefore '
+                        'bounds the clusters of --cmax-exempt in that run\n'.format(args.focalmax, ploidy, cmax)
+                    )
+                )
     if args.minsize < 0.0 or args.minsize > 1.0:
         raise ValueError(error('The genome-size proportions for potential clonal clusters must be in [0, 1]!'))
     if args.minchrs < 0 or args.minchrs > 22:
@@ -530,6 +571,8 @@ def parsing_arguments(args=None):
         'max_homdel_size': args.max_homdel_size,
         'eD': args.diploidcmax,
         'eT': args.tetraploidcmax,
+        'cmax_exempt': cmax_exempt,
+        'focalmax': args.focalmax,
         'ts': args.minsize,
         'tc': args.minchrs,
         'td': args.maxneutralshift,
@@ -611,6 +654,9 @@ def main(args=None):
         unknown = [cluster for cluster in args['ampdel_exempt'] if cluster not in seg]
         if unknown:
             raise ValueError(error('Amp-del exempt clusters not found in SEG file: {}'.format(', '.join(unknown))))
+    unknown = [cluster for cluster in (args.get('cmax_exempt') or ()) if cluster not in seg]
+    if unknown:
+        raise ValueError(error('cmax exempt clusters not found in SEG file: {}'.format(', '.join(unknown))))
     limited = list(args.get('cnstates_exempt') or ()) + list(args.get('cluster_cnstates') or ())
     unknown = [cluster for cluster in limited if cluster not in seg]
     if unknown:
@@ -1155,6 +1201,10 @@ def makeBaseCMD(args, e):
         basecmd += ' --cluster-cnstates {}'.format(shlex.quote(pairs))
     if e is not None:
         basecmd += ' -e {}'.format(e)
+    if args.get('cmax_exempt'):
+        basecmd += ' --cmax-exempt {}'.format(shlex.quote(','.join(args['cmax_exempt'])))
+        if args.get('focalmax') is not None:
+            basecmd += ' --focalmax {}'.format(args['focalmax'])
     if args['j'] is not None:
         basecmd += ' -j {}'.format(args['j'])
     if args['p'] is not None:
@@ -1462,6 +1512,8 @@ def execute_python(solver, args, n, outprefix):
         ampdel_exempt=args.get('ampdel_exempt'),
         cnstates_exempt=args.get('cnstates_exempt'),
         cluster_cnstates=args.get('cluster_cnstates'),
+        cmax_exempt=args.get('cmax_exempt'),
+        focal_max=args.get('focalmax'),
     )
     if result is None:
         raise RuntimeError('No feasible solution found for the requested constraints')

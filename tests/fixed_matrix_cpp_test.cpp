@@ -44,6 +44,7 @@ int main(int argc, char** argv)
         bool ampdel = false;
         IntSet ampdelExempt;
         IntArray cnstates(3, -1);
+        IntArray cmax(3, 6);
         if(argc >= 4)
         {
             const std::string scenario(argv[3]);
@@ -75,9 +76,13 @@ int main(int argc, char** argv)
             {
                 weights[0] = 0.0;
             }
+            else if(scenario == "cmax-exempt")
+            {
+                cmax[0] = 10;
+            }
         }
         const double maxHomdelSize = argc == 5 ? std::stod(argv[4]) : 0.005;
-        fixed.validate(6, 0.03, base, ampdel, ampdelExempt, cnstates, copyNumbers, weights, maxHomdelSize);
+        fixed.validate(cmax, 0.03, base, ampdel, ampdelExempt, cnstates, copyNumbers, weights, maxHomdelSize);
 
         IntMatrix A(3, IntArray(clones, 0));
         IntMatrix B(3, IntArray(clones, 0));

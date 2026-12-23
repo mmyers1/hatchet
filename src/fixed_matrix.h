@@ -65,7 +65,7 @@ public:
         return false;
     }
 
-    void validate(const int cmax,
+    void validate(const IntArray& cmax,
                   const double mu,
                   const int base,
                   const bool ampdel,
@@ -75,7 +75,7 @@ public:
                   const DoubleArray& weights,
                   const double maxHomdelSize) const;
 
-    void validate(const int cmax,
+    void validate(const IntArray& cmax,
                   const double mu,
                   const int base,
                   const bool ampdel,

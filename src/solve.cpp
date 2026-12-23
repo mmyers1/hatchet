@@ -17,6 +17,7 @@ void printSolutions(const int k, const int numSolutions, const DoubleArray& obj,
 void segmentation(const InputInstance& instance, const BBCInstance& bbc, const int n, const IntMatrix& ACN, const IntMatrix& BCN, const DoubleMatrix& U, const std::string& outprefix, const VERBOSITY_t& verbosity);
 CNMap getCNMap(const ArgParse& argparse, const InputInstance& instance);
 IntSet getAmpdelExempt(const ArgParse& argparse, const InputInstance& instance);
+IntArray getCmax(const ArgParse& argparse, const InputInstance& instance, const DoubleMatrix& F, const int cmax);
 IntArray getCnstates(const ArgParse& argparse, const InputInstance& instance);
 std::string printFractions(const DoubleMatrix &F, const InputInstance &instance);
 
@@ -74,17 +75,23 @@ int main(int argc, char** argv)
         IntArray cnstates(getCnstates(argparse, instance));
         g_cnstatesFormulation = argparse.cnstatesFormulation();
 
-        int cmax = argparse.cmax() > 0 ? argparse.cmax() : maxCeil(F);
+        int globalCmax = argparse.cmax() > 0 ? argparse.cmax() : maxCeil(F);
         if(!sampleClonal.empty() && argparse.cmax() <= 0)
         {
-            cmax = std::max(cmax, sampleClonal.maxTotalCopyNumber());
+            globalCmax = std::max(globalCmax, sampleClonal.maxTotalCopyNumber());
         }
+        const IntArray cmax(getCmax(argparse, instance, F, globalCmax));
         if(!sampleClonal.empty())
         {
             sampleClonal.validate(cmax, argparse.base(), argparse.forceAMPDEL(), ampdelExempt, cnstates, instance.w(), purities,
                                   argparse.maxHomdelSize());
         }
-        log("Inferred maximum copy number:" + std::to_string(cmax), VERBOSITY_t::DEBUGGING, argparse.v());
+        log("Inferred maximum copy number:" + std::to_string(globalCmax), VERBOSITY_t::DEBUGGING, argparse.v());
+        for(auto const& cluster : argparse.cmaxExempt())
+        {
+            log("Maximum copy number of exempt cluster " + cluster + ": " +
+                std::to_string(cmax[instance.clusterToIdx().at(cluster)]), VERBOSITY_t::ESSENTIAL, argparse.v());
+        }
 
         FixedMatrix fixedMatrix;
         if(!argparse.fixedMatrix().empty())
@@ -535,6 +542,29 @@ IntArray getCnstates(const ArgParse& argparse, const InputInstance& instance)
         cnstates[instance.clusterToIdx().at(limit.first)] = limit.second;
     }
     return cnstates;
+}
+
+/// Per-segment maximum total copy number: cmax, except for the clusters exempted with --cmax-exempt. An exempt
+/// cluster is bounded by max(cmax, --focalmax) when a focal maximum is given, and otherwise by max(cmax, ceil(f)),
+/// where f is its largest fractional copy number across samples
+IntArray getCmax(const ArgParse& argparse, const InputInstance& instance, const DoubleMatrix& F, const int cmax)
+{
+    IntArray cmaxBySegment(instance.m(), cmax);
+    for(auto const& cluster : argparse.cmaxExempt())
+    {
+        if(instance.clusters().find(cluster) == instance.clusters().end())
+        {
+            throw "The cmax exempt cluster with ID " + cluster + " has not been found in the input seg file!";
+        }
+        const int s = instance.clusterToIdx().at(cluster);
+        int bound = argparse.focalmax();
+        if(bound <= 0)
+        {
+            bound = static_cast<int>(std::ceil(*std::max_element(F[s].begin(), F[s].end())));
+        }
+        cmaxBySegment[s] = std::max(cmax, bound);
+    }
+    return cmaxBySegment;
 }
 
 IntSet getAmpdelExempt(const ArgParse& argparse, const InputInstance& instance)

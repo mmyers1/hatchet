@@ -31,6 +31,8 @@ ArgParse::ArgParse(int argc, char** argv)
     , _baseSpecified(false)
     , _f(false)
     , _ampdelExempt()
+    , _cmaxExempt()
+    , _focalmax(0)
     , _cnstatesExempt()
     , _clusterCnstates()
     , _cnstatesFormulation(CNSTATES_SLOT)
@@ -57,6 +59,8 @@ ArgParse::ArgParse(int argc, char** argv)
     _args.insert("-t");
     _args.insert("-f");
     _args.insert("--ampdel-exempt");
+    _args.insert("--cmax-exempt");
+    _args.insert("--focalmax");
     _args.insert("--cnstates-exempt");
     _args.insert("--cluster-cnstates");
     _args.insert("--cnstates-formulation");
@@ -85,6 +89,8 @@ ArgParse::ArgParse(int argc, char** argv)
     _optional["-t"] = false;
     _optional["-f"] = false;
     _optional["--ampdel-exempt"] = false;
+    _optional["--cmax-exempt"] = false;
+    _optional["--focalmax"] = false;
     _optional["--cnstates-exempt"] = false;
     _optional["--cluster-cnstates"] = false;
     _optional["--cnstates-formulation"] = false;
@@ -109,6 +115,10 @@ ArgParse::ArgParse(int argc, char** argv)
     if(!_ampdelExempt.empty() && !_f)
     {
         throw "Amp-del exempt clusters --ampdel-exempt require the amp-del constraint -f!";
+    }
+    if(_optional.at("--focalmax") && _cmaxExempt.empty())
+    {
+        throw "The focal maximum copy number --focalmax requires clusters exempt with --cmax-exempt!";
     }
     if(!_cnstatesExempt.empty() && !_clusterCnstates.empty())
     {
@@ -135,7 +145,7 @@ std::string ArgParse::help()
 {
     std::stringstream res;
     res << "\033[96m" << "\033[1m" << "USAGE:" << "\033[0m" << "\033[96m" << std::endl;
-    res << "\t./solve input -n INT [-d INT [--cnstates-exempt CLUSTERS]] [--cluster-cnstates LIMITS] [-e INT] [-j INT] [-m INT] [-s INT] [--max-homdel-size FLOAT] [-c COPYNUMBERS] [-f [--ampdel-exempt CLUSTERS]] [-F FIXED-MATRIX] [-S SAMPLE-CLONAL -b BASE] [-v] [-h]" << std::endl;
+    res << "\t./solve input -n INT [-d INT [--cnstates-exempt CLUSTERS]] [--cluster-cnstates LIMITS] [-e INT] [--cmax-exempt CLUSTERS [--focalmax INT]] [-j INT] [-m INT] [-s INT] [--max-homdel-size FLOAT] [-c COPYNUMBERS] [-f [--ampdel-exempt CLUSTERS]] [-F FIXED-MATRIX] [-S SAMPLE-CLONAL -b BASE] [-v] [-h]" << std::endl;
     res << "\033[96m" << "\033[1m" << "WHERE:" << "\033[0m" << "\033[96m" << std::endl;
     res << "\tinput PREFIX-INPUT\n\t\tCommon prefix for the input files .seg and .bbc (required)" << std::endl;
     res << "\t-n INT-NUMCLONES\n\t\tNumber of tumor clones to infer (required)" << std::endl;
@@ -144,6 +154,8 @@ std::string ArgParse::help()
     res << "\t--cnstates-exempt CLUSTERS\n\t\tComma-separated cluster IDs exempt from -d, which may take up to one state per tumor clone (default: none)" << std::endl;
     res << "\t--cluster-cnstates LIMITS\n\t\tComma-separated ID:INT pairs giving clusters their own limit on distinct tumor copy-number states, overriding -d; cannot be combined with --cnstates-exempt (default: none)" << std::endl;
     res << "\t-e INT-MAXCOPYNUMBER\n\t\tMaximum integer copy number (default: inferred from fractions)" << std::endl;
+    res << "\t--cmax-exempt CLUSTERS\n\t\tComma-separated cluster IDs exempt from -e, each bounded by --focalmax or else by the ceiling of its largest fractional copy number (default: none)" << std::endl;
+    res << "\t--focalmax INT\n\t\tMaximum integer copy number of the clusters of --cmax-exempt, applied where it exceeds -e (default: 0, inferred from fractions)" << std::endl;
     res << "\t-j INT-JOBS\n\t\tNumber of parallel jobs (default: maximum number of available processors)" << std::endl;
     res << "\t-p SEEDS\n\t\tNumber of seeds for coordinate descent (default: 400)" << std::endl;
     res << "\t-u MIN-PROP\n\t\tMinimum clone proporion in each sample (default: 0.01)" << std::endl;
@@ -217,6 +229,16 @@ std::string ArgParse::toString()
     {
         res << cluster << " ";
     }
+    res << "\n\tMaximum copy number exempt clusters:  ";
+    if(_cmaxExempt.empty())
+    {
+        res << "none";
+    }
+    for(auto const& cluster : _cmaxExempt)
+    {
+        res << cluster << " ";
+    }
+    res << "\n\tFocal maximum copy number:  " << _focalmax;
     res << "\n\tFixed matrix entries:  " << (_F.empty() ? "none" : _F);
     res << "\n\tSample-clonal entries:  " << (_S.empty() ? "none" : _S);
     return res.str();
@@ -482,6 +504,35 @@ void ArgParse::parseOptional(const std::string &arg, const std::string &value)
             throw "No cluster IDs were given to --ampdel-exempt!";
         }
         (*_optional.find("--ampdel-exempt")).second = true;
+    } else if (arg == "--cmax-exempt") {
+        if((*_optional.find("--cmax-exempt")).second)
+        {
+            throw "Multiple --cmax-exempt arguments found!";
+        }
+        for(auto const& token : split(value, ','))
+        {
+            const std::string cluster = trim(token);
+            if(!cluster.empty())
+            {
+                _cmaxExempt.insert(cluster);
+            }
+        }
+        if(_cmaxExempt.empty())
+        {
+            throw "No cluster IDs were given to --cmax-exempt!";
+        }
+        (*_optional.find("--cmax-exempt")).second = true;
+    } else if (arg == "--focalmax") {
+        if((*_optional.find("--focalmax")).second)
+        {
+            throw "Multiple --focalmax arguments found!";
+        }
+        if(!checkInt(value))
+        {
+            throw "The focal maximum copy number --focalmax must be a non-negative integer!";
+        }
+        (*_optional.find("--focalmax")).second = true;
+        _focalmax = std::atoi(value.c_str());
     } else if (arg == "--cnstates-exempt") {
         if((*_optional.find("--cnstates-exempt")).second)
         {
